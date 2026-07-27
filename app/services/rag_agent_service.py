@@ -22,6 +22,10 @@ from langchain_qwq import ChatQwen
 from app.config import config
 from app.agent.mcp_client import format_exception_chain
 from app.services.rag_pipeline import Evidence, rag_pipeline
+from app.services.chat_router import (
+    chat_router,
+    evidence_answerability_evaluator,
+)
 
 # 阿里千问大模型和langchain集成参考： https://docs.langchain.com/oss/python/integrations/chat/qwen
 # 注意：需要配置环境变量 DASHSCOPE_API_BASE=https://dashscope.aliyuncs.com/compatible-mode/v1 否则默认访问的是新加坡站点
@@ -138,11 +142,41 @@ class RagAgentService:
             4. 不要声称调用了工具、检索了数据库或拥有未提供的资料。
         """).strip()
 
+    @staticmethod
+    def _build_smalltalk_system_prompt() -> str:
+        return (
+            "你是企业员工服务助手。请自然、简洁地回应问候、感谢和告别。"
+            "不要编造公司制度、流程或资料来源，也不要添加参考资料。"
+        )
+
+    async def _route_question(self, question: str) -> str:
+        """Run synchronous structured routing without blocking the event loop."""
+        import asyncio
+
+        return await asyncio.to_thread(chat_router.route, question)
+
     async def _retrieve_evidence(self, question: str) -> list[Evidence]:
         """Run blocking embedding and rerank API calls outside the event loop."""
         import asyncio
 
         return await asyncio.to_thread(rag_pipeline.retrieve, question)
+
+    async def _select_answerable_evidence(
+        self,
+        question: str,
+        evidence: list[Evidence],
+    ) -> list[Evidence]:
+        """Keep only evidence accepted by the post-rerank answerability node."""
+        import asyncio
+
+        decision = await asyncio.to_thread(
+            evidence_answerability_evaluator.evaluate,
+            question,
+            evidence,
+        )
+        if decision.decision != "answerable":
+            return []
+        return [evidence[index] for index in decision.evidence_indices]
 
     def _build_grounded_question(self, question: str, evidence: list[Evidence]) -> str:
         return (
@@ -178,15 +212,25 @@ class RagAgentService:
 
             logger.info(f"[会话 {session_id}] RAG Agent 收到查询（非流式）: {question}")
 
-            evidence = await self._retrieve_evidence(question)
-            if not evidence:
-                return self._insufficient_evidence_answer()
-
-            # The model has no retrieval tool; all answers begin with mandatory evidence.
-            messages = [
-                SystemMessage(content=self.system_prompt),
-                HumanMessage(content=self._build_grounded_question(question, evidence))
-            ]
+            route = await self._route_question(question)
+            if route == "smalltalk":
+                messages = [
+                    SystemMessage(content=self._build_smalltalk_system_prompt()),
+                    HumanMessage(content=question),
+                ]
+                add_citations = False
+            else:
+                evidence = await self._retrieve_evidence(question)
+                if not evidence:
+                    return self._insufficient_evidence_answer()
+                evidence = await self._select_answerable_evidence(question, evidence)
+                if not evidence:
+                    return self._insufficient_evidence_answer()
+                messages = [
+                    SystemMessage(content=self.system_prompt),
+                    HumanMessage(content=self._build_grounded_question(question, evidence))
+                ]
+                add_citations = True
 
             # 构建 Agent 输入
             agent_input = {"messages": messages}
@@ -210,7 +254,7 @@ class RagAgentService:
                 answer = last_message.content if hasattr(last_message, 'content') else str(last_message)
 
                 logger.info(f"[会话 {session_id}] RAG Agent 查询完成（非流式）")
-                return self._append_citations(answer, evidence)
+                return self._append_citations(answer, evidence) if add_citations else answer
 
             logger.warning(f"[会话 {session_id}] Agent 返回结果为空")
             return ""
@@ -244,17 +288,29 @@ class RagAgentService:
 
             logger.info(f"[会话 {session_id}] RAG Agent 收到查询（流式）: {question}")
 
-            evidence = await self._retrieve_evidence(question)
-            if not evidence:
-                yield {"type": "content", "data": self._insufficient_evidence_answer()}
-                yield {"type": "complete"}
-                return
-
-            # Streaming uses the same mandatory evidence as non-streaming chat.
-            messages = [
-                SystemMessage(content=self.system_prompt),
-                HumanMessage(content=self._build_grounded_question(question, evidence))
-            ]
+            route = await self._route_question(question)
+            if route == "smalltalk":
+                messages = [
+                    SystemMessage(content=self._build_smalltalk_system_prompt()),
+                    HumanMessage(content=question),
+                ]
+                add_citations = False
+            else:
+                evidence = await self._retrieve_evidence(question)
+                if not evidence:
+                    yield {"type": "content", "data": self._insufficient_evidence_answer()}
+                    yield {"type": "complete"}
+                    return
+                evidence = await self._select_answerable_evidence(question, evidence)
+                if not evidence:
+                    yield {"type": "content", "data": self._insufficient_evidence_answer()}
+                    yield {"type": "complete"}
+                    return
+                messages = [
+                    SystemMessage(content=self.system_prompt),
+                    HumanMessage(content=self._build_grounded_question(question, evidence))
+                ]
+                add_citations = True
 
             # 构建 Agent 输入
             agent_input = {"messages": messages}
@@ -288,10 +344,11 @@ class RagAgentService:
                                         "node": node_name
                                     }
 
-            yield {
-                "type": "content",
-                "data": "\n\n## 参考资料\n" + rag_pipeline.format_citations(evidence),
-            }
+            if add_citations:
+                yield {
+                    "type": "content",
+                    "data": "\n\n## 参考资料\n" + rag_pipeline.format_citations(evidence),
+                }
             logger.info(f"[会话 {session_id}] RAG Agent 查询完成（流式）")
             yield {"type": "complete"}
 
