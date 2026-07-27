@@ -27,8 +27,13 @@ class RecordingStructuredInvoker:
 
 
 class ChatRoutingTests(unittest.TestCase):
+    def test_router_schema_has_only_smalltalk_and_rag_routes(self) -> None:
+        route_values = RouteDecision.model_json_schema()["properties"]["route"]["enum"]
+
+        self.assertEqual(["smalltalk", "rag"], route_values)
+
     def test_pure_greeting_short_circuits_to_smalltalk_without_model_routing(self) -> None:
-        invoker = RecordingStructuredInvoker(RouteDecision(route="knowledge"))
+        invoker = RecordingStructuredInvoker(RouteDecision(route="rag"))
 
         route = ChatRouter(invoker).route("你好！")
 
@@ -36,22 +41,22 @@ class ChatRoutingTests(unittest.TestCase):
         self.assertEqual(0, invoker.calls)
 
     def test_assistant_capability_question_short_circuits_to_smalltalk_without_model_routing(self) -> None:
-        invoker = RecordingStructuredInvoker(RouteDecision(route="uncertain"))
+        invoker = RecordingStructuredInvoker(RouteDecision(route="rag"))
 
         route = ChatRouter(invoker).route("你可以为我做什么？")
 
         self.assertEqual("smalltalk", route)
         self.assertEqual(0, invoker.calls)
 
-    def test_greeting_with_employee_service_request_routes_to_knowledge(self) -> None:
-        invoker = RecordingStructuredInvoker(RouteDecision(route="knowledge"))
+    def test_greeting_with_employee_service_request_routes_to_rag(self) -> None:
+        invoker = RecordingStructuredInvoker(RouteDecision(route="rag"))
 
         route = ChatRouter(invoker).route("你好，我需要申请 VPN 权限")
 
-        self.assertEqual("knowledge", route)
+        self.assertEqual("rag", route)
         self.assertEqual(1, invoker.calls)
 
-    def test_uncertain_question_uses_evidence_answerability_decision(self) -> None:
+    def test_unanswerable_evidence_is_marked_insufficient(self) -> None:
         evidence = [
             Evidence("报销单需在出差结束后提交。", "报销与差旅.md", "提交时限", 0.8),
         ]
@@ -110,11 +115,11 @@ class RagAgentFlowTests(unittest.IsolatedAsyncioTestCase):
         service._retrieve_evidence.assert_not_awaited()
         self.assertNotIn("参考资料", answer)
 
-    async def test_knowledge_uses_only_answerable_evidence_for_citations(self) -> None:
+    async def test_rag_uses_only_answerable_evidence_for_citations(self) -> None:
         service = self._service("请按制度提交申请。")
         relevant = Evidence("VPN 权限申请需经理审批。", "权限申请.md", "VPN", 0.9)
         unrelated = Evidence("报销单需在出差结束后提交。", "报销与差旅.md", "提交时限", 0.8)
-        service._route_question = AsyncMock(return_value="knowledge")
+        service._route_question = AsyncMock(return_value="rag")
         service._retrieve_evidence = AsyncMock(return_value=[relevant, unrelated])
         service._select_answerable_evidence = AsyncMock(return_value=[relevant])
 

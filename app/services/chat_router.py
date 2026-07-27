@@ -14,7 +14,7 @@ from app.services.rag_pipeline import Evidence, rag_pipeline
 
 
 class RouteDecision(BaseModel):
-    route: Literal["smalltalk", "knowledge", "uncertain"]
+    route: Literal["smalltalk", "rag"]
 
 
 class AnswerabilityDecision(BaseModel):
@@ -53,10 +53,9 @@ class QwenStructuredInvoker:
                     "smalltalk：不需要公司专有资料即可回答的社交和助手元问题，包括问候、感谢、告别、"
                     "询问助手身份、能力范围和使用方法。例如：'你是谁'、'你可以为我做什么'、"
                     "'你能做什么'、'怎么使用你'。这些问题必须是 smalltalk，不得检索。\n"
-                    "knowledge：必须依赖公司知识库才能准确回答的企业事实，例如公司制度、流程、"
-                    "时限、金额、权限、报销、差旅、工单、申请或责任人。\n"
-                    "uncertain：问题表面可能与员工业务有关，但无法判断是否需要公司专有资料。"
-                    "不要把单纯的助手能力、身份或使用方式问题归为 uncertain。\n"
+                    "rag：除 smalltalk 以外的所有问题，包括必须依赖公司知识库的企业事实，"
+                    "以及表面可能与员工业务有关但信息不完整的问题。"
+                    "例如公司制度、流程、时限、金额、权限、报销、差旅、工单、申请或责任人。\n"
                     "不要回答问题，只返回分类。"
                 )),
                 HumanMessage(content=question),
@@ -88,7 +87,7 @@ class ChatRouter:
     def __init__(self, invoker: StructuredInvoker | None = None) -> None:
         self.invoker = invoker or QwenStructuredInvoker()
 
-    def route(self, question: str) -> Literal["smalltalk", "knowledge", "uncertain"]:
+    def route(self, question: str) -> Literal["smalltalk", "rag"]:
         normalized = re.sub(r"[\s，。！？、；：,.!?~～]+", "", question.lower())
         if normalized in self._PURE_SMALLTALK:
             return "smalltalk"
