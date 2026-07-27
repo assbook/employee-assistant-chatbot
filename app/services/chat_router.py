@@ -49,10 +49,14 @@ class QwenStructuredInvoker:
         if schema is RouteDecision:
             result = model.invoke([
                 SystemMessage(content=(
-                    "你是企业员工服务助手的路由器。将问题严格分类为："
-                    "smalltalk（闲聊、问候、感谢、告别且不含业务诉求）、"
-                    "knowledge（询问公司制度、流程、权限、报销、差旅、工单等企业知识），"
-                    "uncertain（无法确定是否属于以上企业知识）。"
+                    "你是企业员工服务助手的路由器。只输出一个分类。\n"
+                    "smalltalk：不需要公司专有资料即可回答的社交和助手元问题，包括问候、感谢、告别、"
+                    "询问助手身份、能力范围和使用方法。例如：'你是谁'、'你可以为我做什么'、"
+                    "'你能做什么'、'怎么使用你'。这些问题必须是 smalltalk，不得检索。\n"
+                    "knowledge：必须依赖公司知识库才能准确回答的企业事实，例如公司制度、流程、"
+                    "时限、金额、权限、报销、差旅、工单、申请或责任人。\n"
+                    "uncertain：问题表面可能与员工业务有关，但无法判断是否需要公司专有资料。"
+                    "不要把单纯的助手能力、身份或使用方式问题归为 uncertain。\n"
                     "不要回答问题，只返回分类。"
                 )),
                 HumanMessage(content=question),
@@ -76,6 +80,9 @@ class ChatRouter:
     _PURE_SMALLTALK = frozenset({
         "你好", "您好", "嗨", "哈喽", "hello", "hi", "在吗", "早上好", "下午好", "晚上好",
         "谢谢", "多谢", "感谢", "再见", "拜拜", "bye",
+        "你是谁", "你是干什么的", "你可以为我做什么", "你能为我做什么", "你能做什么",
+        "你会做什么", "你会干什么", "你能帮我什么", "你能帮我做什么", "怎么使用你",
+        "如何使用你", "有哪些功能", "你的功能是什么",
     })
 
     def __init__(self, invoker: StructuredInvoker | None = None) -> None:

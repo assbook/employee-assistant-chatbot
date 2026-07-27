@@ -35,6 +35,14 @@ class ChatRoutingTests(unittest.TestCase):
         self.assertEqual("smalltalk", route)
         self.assertEqual(0, invoker.calls)
 
+    def test_assistant_capability_question_short_circuits_to_smalltalk_without_model_routing(self) -> None:
+        invoker = RecordingStructuredInvoker(RouteDecision(route="uncertain"))
+
+        route = ChatRouter(invoker).route("你可以为我做什么？")
+
+        self.assertEqual("smalltalk", route)
+        self.assertEqual(0, invoker.calls)
+
     def test_greeting_with_employee_service_request_routes_to_knowledge(self) -> None:
         invoker = RecordingStructuredInvoker(RouteDecision(route="knowledge"))
 
