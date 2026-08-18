@@ -1,0 +1,20 @@
+groups:
+  - name: oncall-local-health
+    rules:
+      - alert: OnCallApiUnavailable
+        expr: probe_success{job="oncall-api-health"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: OnCall API health endpoint is unavailable
+          description: The local OnCall API health probe has failed for at least one minute.
+
+      - alert: PrometheusTargetMissing
+        expr: up{job="prometheus"} == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Prometheus self-scrape target is unavailable
+          description: Prometheus has failed to scrape its own metrics endpoint for at least one minute.
